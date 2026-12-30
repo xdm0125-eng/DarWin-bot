@@ -1,19 +1,361 @@
+
 import discord
 from discord.ext import commands
 import os
+import sqlite3
+import re
+from datetime import timedelta
+
+# DATABASE
+db = sqlite3.connect("darwin.db")
+db.execute("""
+CREATE TABLE IF NOT EXISTS mod_roles (
+    guild_id INTEGER,
+    role_id INTEGER,
+    PRIMARY KEY (guild_id, role_id)
+)
+""")
+db.execute("""
+CREATE TABLE IF NOT EXISTS warnings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER,
+    user_id INTEGER,
+    moderator_id INTEGER,
+    reason TEXT
+)
+""")
+db.commit()
+
+# BOT CONFIGURATION
+intents = discord.Intents.default()
+intents.members = True
+intents.message_content = True
 
 bot = commands.Bot(
-    command_prefix="!",
-    intents=discord.Intents.default()
+    command_prefix="D",
+    intents=intents,
+    help_command=None
 )
 
+# EMBED DESIGN
+COLOR = discord.Color.from_rgb(35, 35, 45)
+
+def embed(title, description):
+    e = discord.Embed(
+        title=f"🖤 {title}",
+        description=description,
+        color=COLOR
+    )
+    e.set_footer(text="DarWin • Moderation System")
+    return e
+
+def can_moderate(member):
+    if member.guild_permissions.administrator:
+        return True
+
+    rows = db.execute(
+        "SELECT role_id FROM mod_roles WHERE guild_id = ?",
+        (member.guild.id,)
+    ).fetchall()
+
+    allowed = {row[0] for row in rows}
+    return any(role.id in allowed for role in member.roles)
+
+async def check_mod(ctx):
+    if not can_moderate(ctx.author):
+        await ctx.reply(embed=embed(
+            "Access denied",
+            "❌ You don't have permission to use this command."
+        ), mention_author=False)
+        return False
+    return True
+
+def valid_target(ctx, member):
+    if member.id == ctx.author.id:
+        return False
+    if member.id == ctx.guild.owner_id:
+        return False
+    if member.top_role >= ctx.author.top_role and ctx.author.id != ctx.guild.owner_id:
+        return False
+    if member.top_role >= ctx.guild.me.top_role:
+        return False
+    return True
+
+# STARTUP
 @bot.event
 async def on_ready():
-    print(f"Bot connected: {bot.user}")
-    await bot.tree.sync()
+    print(f"DarWin is online as {bot.user}")
+    await bot.change_presence(
+        activity=discord.Activity(
+            type=discord.ActivityType.watching,
+            name="over the server"
+        )
+    )
 
-@bot.tree.command(name="ping", description="Check bot latency")
-async def ping(interaction: discord.Interaction):
-    await interaction.response.send_message("Pong! 🏓")
+# PERMISSION SETUP INTERFACE
+class RoleSetup(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=180)
 
-bot.run(os.getenv("DISCORD_TOKEN"))
+    @discord.ui.role_select(
+        placeholder="Select moderator roles",
+        min_values=0,
+        max_values=5
+    )
+    async def select_roles(self, interaction, select):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message(
+                "❌ Administrator permission required.",
+                ephemeral=True
+            )
+            return
+
+        guild_id = interaction.guild.id
+
+        db.execute(
+            "DELETE FROM mod_roles WHERE guild_id = ?",
+            (guild_id,)
+        )
+
+        for role in select.values:
+            db.execute(
+                "INSERT INTO mod_roles VALUES (?, ?)",
+                (guild_id, role.id)
+            )
+
+        db.commit()
+
+        await interaction.response.send_message(
+            embed=embed(
+                "Permissions updated",
+                "✅ Authorized moderator roles:\n" +
+                ("\n".join(role.mention for role in select.values)
+                 if select.values else "No moderator roles selected.")
+            ),
+            ephemeral=True
+        )
+
+@bot.command()
+async def setup(ctx):
+    if not ctx.author.guild_permissions.administrator:
+        return await ctx.reply(
+            embed=embed("Access denied", "Administrator permission required.")
+        )
+
+    await ctx.send(
+        embed=embed(
+            "DarWin • Permission Center",
+            "Select the roles allowed to use moderation commands below."
+        ),
+        view=RoleSetup()
+    )
+
+# ROLE COMMAND
+@bot.command()
+async def role(ctx, member: discord.Member = None, role: discord.Role = None):
+    if not await check_mod(ctx):
+        return
+
+    if not member or not role:
+        return await ctx.reply(
+            embed=embed("Usage", "`Drole @member @role`")
+        )
+
+    if not valid_target(ctx, member):
+        return await ctx.reply(
+            embed=embed("Error", "❌ This member cannot be modified.")
+        )
+
+    if role >= ctx.guild.me.top_role or role.is_default():
+        return await ctx.reply(
+            embed=embed("Error", "❌ This role is above DarWin.")
+        )
+
+    dangerous = (
+        role.permissions.administrator
+        or role.permissions.manage_guild
+        or role.permissions.manage_roles
+        or role.permissions.ban_members
+        or role.permissions.kick_members
+    )
+    if dangerous:
+        return await ctx.reply(
+            embed=embed("Error", "❌ This role has restricted permissions.")
+        )
+
+    await member.add_roles(role, reason=f"Assigned by {ctx.author}")
+
+    await ctx.reply(embed=embed(
+        "Role assigned",
+        f"👤 Member: {member.mention}\n"
+        f"🎭 Role: {role.mention}\n"
+        f"🛡️ Moderator: {ctx.author.mention}"
+    ))
+
+# BAN
+@bot.command()
+async def ban(ctx, member: discord.Member = None, *, reason="No reason provided"):
+    if not await check_mod(ctx):
+        return
+
+    if not member:
+        return await ctx.reply(embed=embed("Usage", "`Dban @member reason`"))
+
+    if not valid_target(ctx, member):
+        return await ctx.reply(embed=embed("Error", "❌ Invalid target."))
+
+    await member.ban(reason=reason)
+
+    await ctx.reply(embed=embed(
+        "Member banned",
+        f"👤 Member: {member.mention}\n"
+        f"📝 Reason: {reason}\n"
+        f"🛡️ Moderator: {ctx.author.mention}"
+    ))
+
+# KICK
+@bot.command()
+async def kick(ctx, member: discord.Member = None, *, reason="No reason provided"):
+    if not await check_mod(ctx):
+        return
+
+    if not member:
+        return await ctx.reply(embed=embed("Usage", "`Dkick @member reason`"))
+
+    if not valid_target(ctx, member):
+        return await ctx.reply(embed=embed("Error", "❌ Invalid target."))
+
+    await member.kick(reason=reason)
+
+    await ctx.reply(embed=embed(
+        "Member kicked",
+        f"👤 Member: {member.mention}\n"
+        f"📝 Reason: {reason}\n"
+        f"🛡️ Moderator: {ctx.author.mention}"
+    ))
+
+# MUTE / TIMEOUT
+@bot.command()
+async def mute(ctx, member: discord.Member = None, duration=None, *, reason="No reason provided"):
+    if not await check_mod(ctx):
+        return
+
+    if not member or not duration:
+        return await ctx.reply(
+            embed=embed("Usage", "`Dmute @member 10m reason`")
+        )
+
+    if not valid_target(ctx, member):
+        return await ctx.reply(embed=embed("Error", "❌ Invalid target."))
+
+    match = re.fullmatch(r"(\d+)(m|h|d)", duration.lower())
+    if not match:
+        return await ctx.reply(
+            embed=embed("Invalid duration", "Use `10m`, `2h` or `3d`.")
+        )
+
+    amount = int(match.group(1))
+    unit = match.group(2)
+
+    seconds = amount * {"m": 60, "h": 3600, "d": 86400}[unit]
+
+    if amount < 1 or seconds > 28 * 86400:
+        return await ctx.reply(
+            embed=embed("Invalid duration", "Maximum timeout is 28 days.")
+        )
+
+    await member.timeout(
+        timedelta(seconds=seconds),
+        reason=reason
+    )
+
+    await ctx.reply(embed=embed(
+        "Member timed out",
+        f"👤 Member: {member.mention}\n"
+        f"⏱️ Duration: {duration}\n"
+        f"📝 Reason: {reason}\n"
+        f"🛡️ Moderator: {ctx.author.mention}"
+    ))
+
+# WARN
+@bot.command()
+async def warn(ctx, member: discord.Member = None, *, reason="No reason provided"):
+    if not await check_mod(ctx):
+        return
+
+    if not member:
+        return await ctx.reply(
+            embed=embed("Usage", "`Dwarn @member reason`")
+        )
+
+    if not valid_target(ctx, member):
+        return await ctx.reply(embed=embed("Error", "❌ Invalid target."))
+
+    db.execute(
+        "INSERT INTO warnings (guild_id, user_id, moderator_id, reason) VALUES (?, ?, ?, ?)",
+        (ctx.guild.id, member.id, ctx.author.id, reason)
+    )
+    db.commit()
+
+    count = db.execute(
+        "SELECT COUNT(*) FROM warnings WHERE guild_id = ? AND user_id = ?",
+        (ctx.guild.id, member.id)
+    ).fetchone()[0]
+
+    await ctx.reply(embed=embed(
+        "Warning issued",
+        f"👤 Member: {member.mention}\n"
+        f"📝 Reason: {reason}\n"
+        f"⚠️ Total warnings: {count}\n"
+        f"🛡️ Moderator: {ctx.author.mention}"
+    ))
+
+# HELP
+@bot.command()
+async def help(ctx):
+    e = embed(
+        "Command Center",
+        "**Moderation**\n"
+        "`Drole @member @role` • Assign a role\n"
+        "`Dban @member reason` • Ban\n"
+        "`Dkick @member reason` • Kick\n"
+        "`Dmute @member 10m reason` • Timeout\n"
+        "`Dwarn @member reason` • Warn\n\n"
+        "**Administration**\n"
+        "`Dsetup` • Configure moderator roles\n"
+        "`Dhelp` • Show commands"
+    )
+    await ctx.send(embed=e)
+
+# ERRORS
+@bot.event
+async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
+
+    if isinstance(error, commands.MissingRequiredArgument):
+        return await ctx.reply(
+            embed=embed("Missing information", "Please check the command format.")
+        )
+
+    if isinstance(error, commands.BotMissingPermissions):
+        return await ctx.reply(
+            embed=embed("Missing permissions", "DarWin lacks the required Discord permissions.")
+        )
+
+    if isinstance(error, commands.Forbidden):
+        return await ctx.reply(
+            embed=embed("Action failed", "Discord denied this action. Check role hierarchy and permissions.")
+        )
+
+    await ctx.reply(
+        embed=embed("Unexpected error", "Something went wrong. Check the bot logs.")
+    )
+    print(f"Error: {error}")
+
+# RUN
+token = os.getenv("DISCORD_TOKEN")
+if not token:
+    raise RuntimeError("DISCORD_TOKEN secret is missing.")
+
+bot.run(token)
