@@ -1,0 +1,19 @@
+import discord
+from discord.ext import commands
+import os
+
+bot = commands.Bot(
+    command_prefix="!",
+    intents=discord.Intents.default()
+)
+
+@bot.event
+async def on_ready():
+    print(f"Bot connected: {bot.user}")
+    await bot.tree.sync()
+
+@bot.tree.command(name="ping", description="Check bot latency")
+async def ping(interaction: discord.Interaction):
+    await interaction.response.send_message("Pong! 🏓")
+
+bot.run(os.getenv("DISCORD_TOKEN"))
