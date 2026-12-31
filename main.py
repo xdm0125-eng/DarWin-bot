@@ -834,25 +834,39 @@ async def giveaway(
 # MODERATION COMMANDS
 # ==========================================
 
-class RoleSetup(discord.ui.View):
+    class RoleSetup(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=180)
 
-    @discord.ui.role_select(placeholder="Select moderator roles", min_values=0, max_values=5)
+    @discord.ui.select(
+        cls=discord.ui.RoleSelect,
+        placeholder="Select moderator roles",
+        min_values=0,
+        max_values=5,
+    )
     async def select_roles(self, interaction: discord.Interaction, select: discord.ui.RoleSelect):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            return
         if not interaction.user.guild_permissions.administrator:
-            return await interaction.response.send_message("❌ Administrator permission required.", ephemeral=True)
+            await interaction.response.send_message(
+                "❌ Administrator permission required.",
+                ephemeral=True,
+            )
+            return
 
         guild_id = interaction.guild.id
         await db_execute("DELETE FROM mod_roles WHERE guild_id = ?", (guild_id,))
         for role in select.values:
-            await db_execute("INSERT INTO mod_roles (guild_id, role_id) VALUES (?, ?)", (guild_id, role.id))
+            await db_execute(
+                "INSERT INTO mod_roles (guild_id, role_id) VALUES (?, ?)",
+                (guild_id, role.id),
+            )
 
         await interaction.response.send_message(
             embed=embed(
                 "Permissions updated",
                 "✅ Authorized moderator roles:\n"
-                + ("\n".join(r.mention for r in select.values) if select.values else "None."),
+                + ("\n".join(role.mention for role in select.values) if select.values else "None."),
             ),
             ephemeral=True,
         )
