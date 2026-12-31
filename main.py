@@ -834,7 +834,7 @@ async def giveaway(
 # MODERATION COMMANDS
 # ==========================================
 
-    class RoleSetup(discord.ui.View):
+class RoleSetup(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=180)
 
@@ -870,7 +870,6 @@ async def giveaway(
             ),
             ephemeral=True,
         )
-
 
 @bot.command(name="setup")
 async def setup_cmd(ctx: commands.Context):
