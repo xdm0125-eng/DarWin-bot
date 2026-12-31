@@ -547,6 +547,76 @@ async def apply_xp_delta(member: discord.Member, delta_xp: int, channel: Optiona
 
     return new_xp, old_level, new_level, awarded_roles
 
+@bot.command(name="levelchannel")
+async def levelchannel_cmd(ctx: commands.Context, channel: discord.TextChannel = None):
+    if not await check_mod(ctx):
+        return
+    await get_guild_settings(ctx.guild.id)
+
+    if channel is None:
+        await db_execute(
+            "UPDATE level_settings SET levelup_mode = 'current', levelup_channel_id = NULL WHERE guild_id = ?",
+            (ctx.guild.id,),
+        )
+        return await ctx.reply(
+            embed=dark_embed(
+                "Level-Up Channel Reset",
+                "Les messages de level-up seront envoyés dans le **salon actuel**.",
+                CRIMSON_COLOR,
+                DN_FOOTER,
+            ),
+            mention_author=False,
+        )
+
+    await db_execute(
+        "UPDATE level_settings SET levelup_mode = 'channel', levelup_channel_id = ? WHERE guild_id = ?",
+        (channel.id, ctx.guild.id),
+    )
+    await ctx.reply(
+        embed=dark_embed(
+            "Level-Up Channel Set",
+            f"Les messages de level-up seront désormais envoyés dans {channel.mention}.",
+            CRIMSON_COLOR,
+            DN_FOOTER,
+        ),
+        mention_author=False,
+    )
+
+
+@bot.tree.command(name="levelchannel", description="Admin: définir le salon des messages de level-up")
+async def slash_levelchannel(interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None):
+    if not await check_mod_interaction(interaction):
+        return
+    await get_guild_settings(interaction.guild.id)
+
+    if channel is None:
+        await db_execute(
+            "UPDATE level_settings SET levelup_mode = 'current', levelup_channel_id = NULL WHERE guild_id = ?",
+            (interaction.guild.id,),
+        )
+        return await interaction.response.send_message(
+            embed=dark_embed(
+                "Level-Up Channel Reset",
+                "Les messages de level-up seront envoyés dans le **salon actuel**.",
+                CRIMSON_COLOR,
+                DN_FOOTER,
+            ),
+            ephemeral=True,
+        )
+
+    await db_execute(
+        "UPDATE level_settings SET levelup_mode = 'channel', levelup_channel_id = ? WHERE guild_id = ?",
+        (channel.id, interaction.guild.id),
+    )
+    await interaction.response.send_message(
+        embed=dark_embed(
+            "Level-Up Channel Set",
+            f"Les messages de level-up seront désormais envoyés dans {channel.mention}.",
+            CRIMSON_COLOR,
+            DN_FOOTER,
+        ),
+        ephemeral=True,
+    )
 
 # ==========================================
 # SAY COMMAND
