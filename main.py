@@ -1063,8 +1063,14 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
         )
 
     ref_msg = None
-    if ctx.message.reference and isinstance(ctx.message.reference.resolved, discord.Message):
-        ref_msg = ctx.message.reference.resolved
+    if ctx.message.reference:
+        if isinstance(ctx.message.reference.resolved, discord.Message):
+            ref_msg = ctx.message.reference.resolved
+        elif ctx.message.reference.message_id:
+            try:
+                ref_msg = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                ref_msg = None
 
     search_text = f"{args} {ref_msg.content if ref_msg else ''}"
     matches = re.findall(r"<(a?):([a-zA-Z0-9_]+):(\d+)>", search_text)
