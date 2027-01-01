@@ -1057,7 +1057,7 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
                 "Missing Permission",
                 "I need **Manage Expressions / Emojis & Stickers** to do that.",
                 DARK_COLOR,
-                DN_FOOTER,
+                FOOTER,
             ),
             mention_author=False,
         )
@@ -1096,7 +1096,8 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
                         reason=f"Stolen by {ctx.author}",
                     )
                     added_emojis.append(f"{created} (`{created.name}`)")
-                except (discord.Forbidden, discord.HTTPException):
+                except (discord.Forbidden, discord.HTTPException) as e:
+                    print(f"[Dsteal] emoji error ({emoji_name}): {e}")
                     failed_emojis.append(emoji_name)
 
         desc = ""
@@ -1105,7 +1106,7 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
         if failed_emojis:
             desc += f"\n\n**Failed ({len(failed_emojis)}):** " + ", ".join(f"`{n}`" for n in failed_emojis)
         return await ctx.reply(
-            embed=dark_embed("Steal Finished", desc or "Nothing added.", DARK_COLOR, DN_FOOTER),
+            embed=dark_embed("Steal Finished", desc or "Nothing added.", DARK_COLOR, FOOTER),
             mention_author=False,
         )
 
@@ -1118,7 +1119,7 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
                     "Unsupported",
                     "Lottie stickers cannot be re-uploaded as images.",
                     DARK_COLOR,
-                    DN_FOOTER,
+                    FOOTER,
                 ),
                 mention_author=False,
             )
@@ -1134,12 +1135,12 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
                 reason=f"Stolen by {ctx.author}",
             )
             return await ctx.reply(
-                embed=dark_embed("Sticker Added", f"Added **{created.name}**", CRIMSON_COLOR, DN_FOOTER),
+                embed=dark_embed("Sticker Added", f"Added **{created.name}**", DARK_COLOR, FOOTER),
                 mention_author=False,
             )
         except (discord.Forbidden, discord.HTTPException) as e:
             return await ctx.reply(
-                embed=dark_embed("Error", f"Could not add sticker: `{e}`", CRIMSON_COLOR, DN_FOOTER),
+                embed=dark_embed("Error", f"Could not add sticker: `{e}`", DARK_COLOR, FOOTER),
                 mention_author=False,
             )
 
@@ -1148,7 +1149,7 @@ async def steal_cmd(ctx: commands.Context, *, args: str = ""):
             "Usage",
             "`Dsteal <emoji1> <emoji2> ...` or reply to a message with emojis/stickers.",
             DARK_COLOR,
-            DN_FOOTER,
+            FOOTER,
         ),
         mention_author=False,
     )
