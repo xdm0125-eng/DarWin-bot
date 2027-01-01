@@ -1047,6 +1047,106 @@ async def warn_cmd(ctx: commands.Context, member: discord.Member = None, *, reas
     await ctx.reply(embed=embed("Warning issued", f"👤 {member.mention}\n📝 {reason}\n⚠️ Total: {count}\n🛡️ {ctx.author.mention}"))
 
 
+@bot.command(name="steal")
+async def steal_cmd(ctx: commands.Context, *, args: str = ""):
+    if not await check_mod(ctx):
+        return
+    if not ctx.guild or not ctx.guild.me or not ctx.guild.me.guild_permissions.manage_emojis_and_stickers:
+        return await ctx.reply(
+            embed=dark_embed(
+                "Missing Permission",
+                "I need **Manage Expressions / Emojis & Stickers** to do that.",
+                DARK_COLOR,
+                DN_FOOTER,
+            ),
+            mention_author=False,
+        )
+
+    ref_msg = None
+    if ctx.message.reference and isinstance(ctx.message.reference.resolved, discord.Message):
+        ref_msg = ctx.message.reference.resolved
+
+    search_text = f"{args} {ref_msg.content if ref_msg else ''}"
+    matches = re.findall(r"<(a?):([a-zA-Z0-9_]+):(\d+)>", search_text)
+    unique_matches = list(dict.fromkeys(matches))
+
+    added_emojis = []
+    failed_emojis = []
+
+    if unique_matches:
+        async with aiohttp.ClientSession() as session:
+            for animated_flag, emoji_name, emoji_id in unique_matches[:15]:
+                ext = "gif" if animated_flag else "png"
+                url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}"
+                try:
+                    async with session.get(url) as resp:
+                        if resp.status != 200:
+                            failed_emojis.append(emoji_name)
+                            continue
+                        data = await resp.read()
+                    created = await ctx.guild.create_custom_emoji(
+                        name=emoji_name[:32],
+                        image=data,
+                        reason=f"Stolen by {ctx.author}",
+                    )
+                    added_emojis.append(f"{created} (`{created.name}`)")
+                except (discord.Forbidden, discord.HTTPException):
+                    failed_emojis.append(emoji_name)
+
+        desc = ""
+        if added_emojis:
+            desc += "**Added:**\n" + "\n".join(added_emojis)
+        if failed_emojis:
+            desc += f"\n\n**Failed ({len(failed_emojis)}):** " + ", ".join(f"`{n}`" for n in failed_emojis)
+        return await ctx.reply(
+            embed=dark_embed("Steal Finished", desc or "Nothing added.", DARK_COLOR, DN_FOOTER),
+            mention_author=False,
+        )
+
+    stickers = list(ctx.message.stickers) + (list(ref_msg.stickers) if ref_msg else [])
+    if stickers:
+        st = stickers[0]
+        if st.format == discord.StickerFormatType.lottie:
+            return await ctx.reply(
+                embed=dark_embed(
+                    "Unsupported",
+                    "Lottie stickers cannot be re-uploaded as images.",
+                    DARK_COLOR,
+                    DN_FOOTER,
+                ),
+                mention_author=False,
+            )
+        try:
+            data = await st.read()
+            ext = "png" if st.format == discord.StickerFormatType.png else "gif"
+            file = discord.File(io.BytesIO(data), filename=f"{st.name}.{ext}")
+            created = await ctx.guild.create_sticker(
+                name=st.name[:30],
+                description=(st.description or "Stolen sticker")[:100],
+                emoji="⭐",
+                file=file,
+                reason=f"Stolen by {ctx.author}",
+            )
+            return await ctx.reply(
+                embed=dark_embed("Sticker Added", f"Added **{created.name}**", CRIMSON_COLOR, DN_FOOTER),
+                mention_author=False,
+            )
+        except (discord.Forbidden, discord.HTTPException) as e:
+            return await ctx.reply(
+                embed=dark_embed("Error", f"Could not add sticker: `{e}`", CRIMSON_COLOR, DN_FOOTER),
+                mention_author=False,
+            )
+
+    await ctx.reply(
+        embed=dark_embed(
+            "Usage",
+            "`Dsteal <emoji1> <emoji2> ...` or reply to a message with emojis/stickers.",
+            DARK_COLOR,
+            DN_FOOTER,
+        ),
+        mention_author=False,
+    )
+    
 # ==========================================
 # LEVELING: XP ENGINE (on_message)
 # ==========================================
